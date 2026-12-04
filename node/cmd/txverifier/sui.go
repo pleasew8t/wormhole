@@ -34,6 +34,9 @@ var (
 	suiCoreBridgePackageId  *string
 	suiTokenBridgeEmitter   *string
 	suiTokenBridgePackageId *string
+
+	// GRPC authentication
+	suiGRPCToken *string
 )
 
 var TransferVerifierCmdSui = &cobra.Command{
@@ -48,6 +51,7 @@ func init() {
 	suiProcessWormholeScanEvents = TransferVerifierCmdSui.Flags().Bool("suiProcessWormholeScanEvents", false, "Indicate whether the Sui transfer verifier should process WormholeScan events")
 	suiDigest = TransferVerifierCmdSui.Flags().String("suiDigest", "", "If provided, perform transaction verification on this single digest")
 	suiEnvironment = TransferVerifierCmdSui.Flags().String("suiEnvironment", "mainnet", "The Sui environment to connect to. Supported values: mainnet, testnet and devnet")
+	suiGRPCToken = TransferVerifierCmdSui.Flags().String("suiGRPCToken", "", "The token to use for Sui gRPC authentication")
 
 	suiCoreBridgePackageId = TransferVerifierCmdSui.Flags().String("suiCoreBridgePackageId", "", "The Sui Core Bridge package ID. If not provided, the default for the selected environment will be used.")
 	suiTokenBridgeEmitter = TransferVerifierCmdSui.Flags().String("suiTokenBridgeEmitter", "", "The Sui Token Bridge emitter address. If not provided, the default for the selected environment will be used.")
@@ -80,6 +84,18 @@ func resolveSuiConfiguration() {
 		setIfEmpty(suiTokenBridgeEmitter, "0x"+hex.EncodeToString(sdk.KnownDevnetTokenbridgeEmitters[vaa.ChainIDSui]))
 	}
 }
+
+type apiKeyCreds struct{ key string }
+
+func (c apiKeyCreds) GetRequestMetadata(ctx context.Context, uri ...string) (map[string]string, error) {
+	return map[string]string{"x-token": c.key}, nil
+}
+func (c apiKeyCreds) RequireTransportSecurity() bool { return true }
+
+// func customHeaderInterceptor(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+// 	ctx = metadata.AppendToOutgoingContext(ctx, "x-token", *suiGRPCToken)
+// 	return invoker(ctx, method, req, reply, cc, opts...)
+// }
 
 func runTransferVerifierSui(cmd *cobra.Command, args []string) {
 	resolveSuiConfiguration()
@@ -142,6 +158,12 @@ func runTransferVerifierSui(cmd *cobra.Command, args []string) {
 	if *suiEnvironment == "devnet" {
 		dialOpts = append(dialOpts, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	}
+
+	if *suiGRPCToken != "" {
+		// dialOpts = append(dialOpts, grpc.WithUnaryInterceptor(customHeaderInterceptor))
+		dialOpts = append(dialOpts, grpc.WithPerRPCCredentials(apiKeyCreds{key: *suiGRPCToken}))
+	}
+
 	client, err := suiclient.NewSuiGrpcClient(*suiRPC, logger, dialOpts...)
 	if err != nil {
 		logger.Fatal("Failed to create Sui gRPC client", zap.Error(err))
